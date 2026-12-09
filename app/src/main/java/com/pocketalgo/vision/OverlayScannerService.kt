@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -69,6 +70,16 @@ class OverlayScannerService : Service() {
         if (resultCode == Activity.RESULT_OK && resultData != null && mediaProjection == null) {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = mpm.getMediaProjection(resultCode, resultData)
+
+            // إصلاح أندرويد 14: إضافة Callback إلزامي
+            mediaProjection?.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    super.onStop()
+                    handler.removeCallbacks(scanRunnable)
+                    stopSelf()
+                }
+            }, handler)
+
             setupVirtualDisplay()
             handler.post(scanRunnable)
         }
@@ -85,9 +96,15 @@ class OverlayScannerService : Service() {
         val notif: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("Pocket Algo Vision")
             .setContentText("الماسح الضوئي للشموع يعمل")
-            .setSmallIcon(R.drawable.ic_app_logo)
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
             .build()
-        startForeground(1001, notif)
+
+        // إصلاح أندرويد 14: تحديد نوع الخدمة
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(1001, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(1001, notif)
+        }
     }
 
     private fun setupOverlay() {
@@ -115,7 +132,6 @@ class OverlayScannerService : Service() {
 
         windowManager.addView(overlayView, layoutParams)
 
-        // Touch drag support across the floating HUD
         var initialX = 0
         var initialY = 0
         var initialTouchX = 0f
