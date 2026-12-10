@@ -71,7 +71,6 @@ class OverlayScannerService : Service() {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = mpm.getMediaProjection(resultCode, resultData)
 
-            // إصلاح أندرويد 14: إضافة Callback إلزامي
             mediaProjection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
                     super.onStop()
@@ -99,7 +98,6 @@ class OverlayScannerService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .build()
 
-        // إصلاح أندرويد 14: تحديد نوع الخدمة
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(1001, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } else {
@@ -209,9 +207,17 @@ class OverlayScannerService : Service() {
             cropped.recycle()
 
             overlayView.findViewById<TextView>(R.id.tvScore).text = res.score.toString()
-            overlayView.findViewById<TextView>(R.id.tvCandlesInfo).text =
-                "M1 • ${res.candleCount} شمعة"
+            overlayView.findViewById<TextView>(R.id.tvCandlesInfo).text = "M1 • ${res.candleCount} شمعة"
+            overlayView.findViewById<TextView>(R.id.tvBreakdown).text = res.breakdown
             overlayView.findViewById<TextView>(R.id.tvReason).text = res.reason
+
+            val warning = overlayView.findViewById<TextView>(R.id.tvConflictWarning)
+            if (res.isConflict) {
+                warning.text = "⚠️ تضارب في المؤشرات! تم رفض الإشارة"
+                warning.visibility = View.VISIBLE
+            } else {
+                warning.visibility = View.GONE
+            }
 
             val pill = overlayView.findViewById<TextView>(R.id.tvSignalPill)
             when (res.direction) {
