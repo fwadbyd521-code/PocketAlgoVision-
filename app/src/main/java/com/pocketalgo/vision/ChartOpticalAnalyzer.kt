@@ -104,8 +104,8 @@ object ChartOpticalAnalyzer {
             }
         }
 
-        if (candles.size < 15) {
-            return SignalResult("WAIT", (candles.size * 4).coerceAtMost(45), candles.size, "شمعة قليلة", "", false)
+        if (candles.size < 20) {
+            return SignalResult("WAIT", 0, candles.size, "شمعة قليلة - اقترب أكثر", "", false)
         }
 
         val closes = candles.map { it.close }
@@ -115,59 +115,57 @@ object ChartOpticalAnalyzer {
         var bearPts = 0.0
         val bDown = mutableListOf<String>()
 
-        // --- 🛑 1. فلتر الاتجاه العام القاسي (Trend Filter) ---
-        val ema9 = calcEMA(closes, 9)
-        val ema21 = calcEMA(closes, 21)
+        // --- 🛑 1. فلتر الترند الحقيقي (Trend Filter V2) ---
+        val half = candles.size / 2
+        val firstHalfAvg = candles.take(half).map { it.close }.average()
+        val secondHalfAvg = candles.takeLast(half).map { it.close }.average()
         
-        if (ema9 != null && ema21 != null) {
-            if (curPrice > ema21 && ema9 > ema21) {
-                bullPts += 4.0 // مكافأة قوية للترند الصاعد
-                bDown.add("ترند صاعد:+4.0")
-            } else if (curPrice < ema21 && ema9 < ema21) {
-                bearPts += 4.0 // مكافأة قوية للترند الهابط
-                bDown.add("ترند هابط:-4.0")
-            } else {
-                bDown.add("سوق عرضي")
-            }
+        val isUptrend = secondHalfAvg > firstHalfAvg * 1.0005
+        val isDowntrend = secondHalfAvg < firstHalfAvg * 0.9995
+
+        if (isUptrend) {
+            bullPts += 5.0
+            bDown.add("ترند صاعد:+5.0")
+        } else if (isDowntrend) {
+            bearPts += 5.0
+            bDown.add("ترند هابط:-5.0")
+        } else {
+            bDown.add("سوق عرضي")
         }
 
-        // --- 2. المؤشرات الفنية ---
+        // --- 2. المؤشرات ---
+        val ema9 = calcEMA(closes, 9)
+        val ema21 = calcEMA(closes, 21)
         val rsi = calcRSI(closes, 14)
         val macd = calcMACD(closes)
-        val stoch = calcStochastic(candles, 14)
+
+        if (ema9 != null && ema21 != null) {
+            if (curPrice > ema9 && ema9 > ema21 && isUptrend) { bullPts += 2.0; bDown.add("EMA:+2.0") }
+            else if (curPrice < ema9 && ema9 < ema21 && isDowntrend) { bearPts += 2.0; bDown.add("EMA:-2.0") }
+        }
 
         if (rsi != null) {
-            if (rsi <= 25.0 && bearPts < 4.0) { bullPts += 2.0; bDown.add("RSI:+2.0") }
-            else if (rsi >= 75.0 && bullPts < 4.0) { bearPts += 2.0; bDown.add("RSI:-2.0") }
-            else if (rsi > 55 && bullPts >= 4.0) { bullPts += 1.0; bDown.add("RSI:+1.0") }
-            else if (rsi < 45 && bearPts >= 4.0) { bearPts += 1.0; bDown.add("RSI:-1.0") }
+            if (rsi > 70.0 && isDowntrend) { bearPts += 2.0; bDown.add("RSI:-2.0") }
+            else if (rsi < 30.0 && isUptrend) { bullPts += 2.0; bDown.add("RSI:+2.0") }
         }
 
         if (macd != null) {
-            if (macd.first > 0 && macd.second > 0 && bullPts >= 4.0) { bullPts += 2.0; bDown.add("MACD:+2.0") }
-            else if (macd.first < 0 && macd.second < 0 && bearPts >= 4.0) { bearPts += 2.0; bDown.add("MACD:-2.0") }
+            if (macd.first > 0 && macd.second > 0 && isUptrend) { bullPts += 1.5; bDown.add("MACD:+1.5") }
+            else if (macd.first < 0 && macd.second < 0 && isDowntrend) { bearPts += 1.5; bDown.add("MACD:-1.5") }
         }
 
-        if (stoch != null) {
-            if (stoch < 20.0 && bearPts < 4.0) { bullPts += 1.0; bDown.add("Stoch:+1.0") }
-            else if (stoch > 80.0 && bullPts < 4.0) { bearPts += 1.0; bDown.add("Stoch:-1.0") }
-        }
-
-        // --- 3. الحساب النهائي ---
         val totalPts = bullPts + bearPts
         val topScore = max(bullPts, bearPts)
         val scorePct = ((topScore / 12.0) * 100).toInt().coerceIn(0, 98)
         val confidence = if (totalPts > 0) (topScore / totalPts) * 100 else 0.0
         val breakdownStr = bDown.take(4).joinToString(" | ")
 
-        // منع التضارب: إذا كانت النقاط متقاربة، نرفض الإشارة
-        if (abs(bullPts - bearPts) < 2.0) {
-            return SignalResult("WAIT", scorePct, candles.size, "تضارب قوي", breakdownStr, true)
+        if ((bullPts > 2.0 && bearPts > 2.0) || (!isUptrend && !isDowntrend)) {
+            return SignalResult("WAIT", scorePct, candles.size, "تضارب / سوق عرضي", breakdownStr, true)
         }
 
-        // شروط الدخول الصارمة
-        if (topScore < 6.0 || confidence < 70.0) {
-            return SignalResult("WAIT", scorePct, candles.size, "تذبذب السوق", breakdownStr, false)
+        if (topScore < 8.0 || confidence < 75.0) {
+            return SignalResult("WAIT", scorePct, candles.size, "إشارة غير مؤكدة", breakdownStr, false)
         }
 
         val isCall = bullPts > bearPts
@@ -175,7 +173,7 @@ object ChartOpticalAnalyzer {
             direction = if (isCall) "CALL" else "PUT",
             score = scorePct,
             candleCount = candles.size,
-            reason = if (isCall) "شراء قوي" else "بيع قوي",
+            reason = if (isCall) "شراء مؤكد" else "بيع مؤكد",
             breakdown = breakdownStr,
             isConflict = false
         )
@@ -207,15 +205,5 @@ object ChartOpticalAnalyzer {
         val ema26 = calcEMA(values, 26) ?: return null
         val macdLine = ema12 - ema26
         return Pair(macdLine, macdLine * 0.2)
-    }
-
-    private fun calcStochastic(candles: List<OpticalCandle>, period: Int): Double? {
-        if (candles.size < period) return null
-        val slice = candles.takeLast(period)
-        val highest = slice.maxOf { it.high }
-        val lowest = slice.minOf { it.low }
-        if (highest == lowest) return 50.0
-        val cur = candles.last().close
-        return ((cur - lowest) / (highest - lowest)) * 100.0
     }
 }
