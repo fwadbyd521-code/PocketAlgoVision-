@@ -5,8 +5,6 @@ import android.graphics.Color
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
-import kotlin.math.sqrt
 
 data class OpticalCandle(
     val open: Double,
@@ -36,7 +34,7 @@ object ChartOpticalAnalyzer {
         val yEnd = (h * 0.85).toInt()
 
         if (xEnd <= xStart || yEnd <= yStart) {
-            return SignalResult("WAIT", 0, 0, "أبعاد الشاشة غير صالحة", "", false)
+            return SignalResult("WAIT", 0, 0, "أبعاد غير صالحة", "", false)
         }
 
         val candles = mutableListOf<OpticalCandle>()
@@ -83,15 +81,7 @@ object ChartOpticalAnalyzer {
                     if (inBar && barCols >= 1 && barBottom > barTop) {
                         val high = (yEnd - barTop).toDouble()
                         val low = (yEnd - barBottom).toDouble()
-                        candles.add(
-                            OpticalCandle(
-                                open = if (barBull) low else high,
-                                high = high,
-                                low = low,
-                                close = if (barBull) high else low,
-                                bull = barBull
-                            )
-                        )
+                        candles.add(OpticalCandle(if (barBull) low else high, high, low, if (barBull) high else low, barBull))
                     }
                     inBar = true
                     barBull = isBullCol
@@ -107,15 +97,7 @@ object ChartOpticalAnalyzer {
                 if (barCols >= 1 && barBottom > barTop) {
                     val high = (yEnd - barTop).toDouble()
                     val low = (yEnd - barBottom).toDouble()
-                    candles.add(
-                        OpticalCandle(
-                            open = if (barBull) low else high,
-                            high = high,
-                            low = low,
-                            close = if (barBull) high else low,
-                            bull = barBull
-                        )
-                    )
+                    candles.add(OpticalCandle(if (barBull) low else high, high, low, if (barBull) high else low, barBull))
                 }
                 inBar = false
                 barCols = 0
@@ -123,67 +105,69 @@ object ChartOpticalAnalyzer {
         }
 
         if (candles.size < 15) {
-            return SignalResult("WAIT", (candles.size * 4).coerceAtMost(45), candles.size, "تم رصد ${candles.size} شمعة - اقترب أكثر", "", false)
+            return SignalResult("WAIT", (candles.size * 4).coerceAtMost(45), candles.size, "شمعة قليلة", "", false)
         }
 
         val closes = candles.map { it.close }
         val curPrice = closes.last()
 
-        val ema9 = calcEMA(closes, 9)
-        val ema21 = calcEMA(closes, 21)
-        val rsi = calcRSI(closes, 14)
-        val bb = calcBollinger(closes, 20)
-        val macd = calcMACD(closes)
-        val stoch = calcStochastic(candles, 14)
-        val pattern = detectPattern(candles)
-
         var bullPts = 0.0
         var bearPts = 0.0
         val bDown = mutableListOf<String>()
 
+        // --- 🛑 1. فلتر الاتجاه العام القاسي (Trend Filter) ---
+        val ema9 = calcEMA(closes, 9)
+        val ema21 = calcEMA(closes, 21)
+        
         if (ema9 != null && ema21 != null) {
-            if (curPrice > ema9 && ema9 > ema21) { bullPts += 2.5; bDown.add("EMA:+2.5") }
-            else if (curPrice < ema9 && ema9 < ema21) { bearPts += 2.5; bDown.add("EMA:-2.5") }
+            if (curPrice > ema21 && ema9 > ema21) {
+                bullPts += 4.0 // مكافأة قوية للترند الصاعد
+                bDown.add("ترند صاعد:+4.0")
+            } else if (curPrice < ema21 && ema9 < ema21) {
+                bearPts += 4.0 // مكافأة قوية للترند الهابط
+                bDown.add("ترند هابط:-4.0")
+            } else {
+                bDown.add("سوق عرضي")
+            }
         }
 
+        // --- 2. المؤشرات الفنية ---
+        val rsi = calcRSI(closes, 14)
+        val macd = calcMACD(closes)
+        val stoch = calcStochastic(candles, 14)
+
         if (rsi != null) {
-            if (rsi <= 30.0) { bullPts += 2.4; bDown.add("RSI:+2.4") }
-            else if (rsi >= 70.0) { bearPts += 2.4; bDown.add("RSI:-2.4") }
-            else if (rsi > 53) { bullPts += 1.0; bDown.add("RSI:+1.0") }
-            else if (rsi < 47) { bearPts += 1.0; bDown.add("RSI:-1.0") }
+            if (rsi <= 25.0 && bearPts < 4.0) { bullPts += 2.0; bDown.add("RSI:+2.0") }
+            else if (rsi >= 75.0 && bullPts < 4.0) { bearPts += 2.0; bDown.add("RSI:-2.0") }
+            else if (rsi > 55 && bullPts >= 4.0) { bullPts += 1.0; bDown.add("RSI:+1.0") }
+            else if (rsi < 45 && bearPts >= 4.0) { bearPts += 1.0; bDown.add("RSI:-1.0") }
         }
 
         if (macd != null) {
-            if (macd.first > 0 && macd.second > 0) { bullPts += 2.0; bDown.add("MACD:+2.0") }
-            else if (macd.first < 0 && macd.second < 0) { bearPts += 2.0; bDown.add("MACD:-2.0") }
-        }
-
-        if (bb != null) {
-            if (curPrice <= bb.first) { bullPts += 1.8; bDown.add("BB:+1.8") }
-            else if (curPrice >= bb.second) { bearPts += 1.8; bDown.add("BB:-1.8") }
+            if (macd.first > 0 && macd.second > 0 && bullPts >= 4.0) { bullPts += 2.0; bDown.add("MACD:+2.0") }
+            else if (macd.first < 0 && macd.second < 0 && bearPts >= 4.0) { bearPts += 2.0; bDown.add("MACD:-2.0") }
         }
 
         if (stoch != null) {
-            if (stoch < 20.0) { bullPts += 1.6; bDown.add("Stoch:+1.6") }
-            else if (stoch > 80.0) { bearPts += 1.6; bDown.add("Stoch:-1.6") }
+            if (stoch < 20.0 && bearPts < 4.0) { bullPts += 1.0; bDown.add("Stoch:+1.0") }
+            else if (stoch > 80.0 && bullPts < 4.0) { bearPts += 1.0; bDown.add("Stoch:-1.0") }
         }
 
-        if (pattern.direction == "CALL") { bullPts += pattern.weight; bDown.add("${pattern.label}:+${pattern.weight}") }
-        else if (pattern.direction == "PUT") { bearPts += pattern.weight; bDown.add("${pattern.label}:-${pattern.weight}") }
-
+        // --- 3. الحساب النهائي ---
         val totalPts = bullPts + bearPts
-        val isConflict = (bullPts > 1.5 && bearPts > 1.5)
         val topScore = max(bullPts, bearPts)
-        val scorePct = ((topScore / 12.3) * 100).toInt().coerceIn(0, 98)
+        val scorePct = ((topScore / 12.0) * 100).toInt().coerceIn(0, 98)
         val confidence = if (totalPts > 0) (topScore / totalPts) * 100 else 0.0
         val breakdownStr = bDown.take(4).joinToString(" | ")
 
-        if (isConflict) {
-            return SignalResult("WAIT", scorePct, candles.size, "تضارب قوي - تم رفض الإشارة", breakdownStr, true)
+        // منع التضارب: إذا كانت النقاط متقاربة، نرفض الإشارة
+        if (abs(bullPts - bearPts) < 2.0) {
+            return SignalResult("WAIT", scorePct, candles.size, "تضارب قوي", breakdownStr, true)
         }
-        
-        if (topScore < 4.5 || confidence < 65.0) {
-            return SignalResult("WAIT", scorePct, candles.size, "تذبذب السوق (${scorePct}%)", breakdownStr, false)
+
+        // شروط الدخول الصارمة
+        if (topScore < 6.0 || confidence < 70.0) {
+            return SignalResult("WAIT", scorePct, candles.size, "تذبذب السوق", breakdownStr, false)
         }
 
         val isCall = bullPts > bearPts
@@ -191,7 +175,7 @@ object ChartOpticalAnalyzer {
             direction = if (isCall) "CALL" else "PUT",
             score = scorePct,
             candleCount = candles.size,
-            reason = if (isCall) "توافق صاعد قوي" else "توافق هابط قوي",
+            reason = if (isCall) "شراء قوي" else "بيع قوي",
             breakdown = breakdownStr,
             isConflict = false
         )
@@ -217,22 +201,12 @@ object ChartOpticalAnalyzer {
         return 100.0 - 100.0 / (1.0 + rs)
     }
 
-    private fun calcBollinger(closes: List<Double>, period: Int): Pair<Double, Double>? {
-        if (closes.size < 8) return null
-        val slice = closes.takeLast(period)
-        val mean = slice.average()
-        val variance = slice.map { (it - mean).pow(2) }.average()
-        val std = sqrt(variance)
-        return Pair(mean - 2.0 * std, mean + 2.0 * std)
-    }
-
     private fun calcMACD(values: List<Double>): Pair<Double, Double>? {
         if (values.size < 35) return null
         val ema12 = calcEMA(values, 12) ?: return null
         val ema26 = calcEMA(values, 26) ?: return null
         val macdLine = ema12 - ema26
-        val signalLine = macdLine * 0.8 
-        return Pair(macdLine, macdLine - signalLine)
+        return Pair(macdLine, macdLine * 0.2)
     }
 
     private fun calcStochastic(candles: List<OpticalCandle>, period: Int): Double? {
@@ -244,32 +218,4 @@ object ChartOpticalAnalyzer {
         val cur = candles.last().close
         return ((cur - lowest) / (highest - lowest)) * 100.0
     }
-
-    private fun detectPattern(candles: List<OpticalCandle>): PatternResult {
-        if (candles.size < 3) return PatternResult("-", "WAIT", 0.0)
-        val cur = candles[candles.size - 1]
-        val prev = candles[candles.size - 2]
-        
-        val bodyCur = abs(cur.close - cur.open)
-        val bodyPrev = abs(prev.close - prev.open)
-        val lowerWick = min(cur.open, cur.close) - cur.low
-        val upperWick = cur.high - max(cur.open, cur.close)
-
-        if (!prev.bull && cur.bull && cur.close > prev.open && bodyCur > bodyPrev) {
-            return PatternResult("ابتلاع صاعد", "CALL", 2.5)
-        }
-        if (prev.bull && !cur.bull && cur.close < prev.open && bodyCur > bodyPrev) {
-            return PatternResult("ابتلاع هابط", "PUT", 2.5)
-        }
-        if (cur.bull && lowerWick > bodyCur * 2.0 && upperWick < bodyCur * 0.5) {
-            return PatternResult("مطرقة", "CALL", 2.2)
-        }
-        if (!cur.bull && upperWick > bodyCur * 2.0 && lowerWick < bodyCur * 0.5) {
-            return PatternResult("شهاب", "PUT", 2.2)
-        }
-
-        return PatternResult("-", "WAIT", 0.0)
-    }
-
-    data class PatternResult(val label: String, val direction: String, val weight: Double)
 }
