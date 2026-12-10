@@ -1,286 +1,34 @@
-package com.pocketalgo.vision
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/hudRoot"
+    android:layout_width="285dp"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_hud_card"
+    android:orientation="vertical"
+    android:padding="12dp">
 
-import android.app.Activity
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.Service
-import android.content.Context
-import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
-import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
-import android.media.ImageReader
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
-import android.os.Build
-import android.os.Handler
-import android.os.IBinder
-import android.os.Looper
-import android.speech.tts.TextToSpeech
-import android.util.DisplayMetrics
-import android.view.Gravity
-import android.view.LayoutInflater
-import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
-import android.widget.TextView
-import androidx.core.app.NotificationCompat
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="● AI Vision Pro" android:textColor="#22D3EE" android:textSize="13sp" android:textStyle="bold" />
+        <TextView android:id="@+id/btnMin" android:layout_width="30dp" android:layout_height="30dp" android:gravity="center" android:text="−" android:textColor="#FFFFFF" android:textSize="18sp" />
+        <TextView android:id="@+id/btnClose" android:layout_width="30dp" android:layout_height="30dp" android:gravity="center" android:text="×" android:textColor="#FFFFFF" android:textSize="18sp" />
+    </LinearLayout>
 
-class OverlayScannerService : Service() {
+    <LinearLayout android:id="@+id/hudBody" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:orientation="horizontal" android:gravity="center_vertical">
+        <FrameLayout android:layout_width="75dp" android:layout_height="75dp" android:background="@drawable/bg_pill_wait">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+                <TextView android:id="@+id/tvScore" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" android:textColor="#FFFFFF" android:textSize="24sp" android:textStyle="bold" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Score" android:textColor="#94A3B8" android:textSize="9sp" />
+            </LinearLayout>
+        </FrameLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/tvSignalPill" android:layout_width="match_parent" android:layout_height="42dp" android:background="@drawable/bg_pill_wait" android:gravity="center" android:text="⏳ WAIT" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold" />
+            <TextView android:id="@+id/tvCandlesInfo" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:text="M1 • 0 شمعة" android:textColor="#E2E8F0" android:textSize="10sp" />
+        </LinearLayout>
+    </LinearLayout>
 
-    private lateinit var windowManager: WindowManager
-    private lateinit var overlayView: View
-    private lateinit var layoutParams: WindowManager.LayoutParams
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginTop="8dp" android:layout_marginBottom="6dp" android:background="#33FFFFFF" />
 
-    private var mediaProjection: MediaProjection? = null
-    private var virtualDisplay: VirtualDisplay? = null
-    private var imageReader: ImageReader? = null
+    <TextView android:id="@+id/tvBreakdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="EMA: -- | RSI: --" android:textColor="#CBD5E1" android:textSize="10sp" android:fontFamily="monospace" />
 
-    private val handler = Handler(Looper.getMainLooper())
-    private var isMinimized = false
-    private var scanWidth = 540
-    private var scanHeight = 960
-    private var lastSavedSignal = "WAIT"
-    
-    // ⏱️ متغير قفل الإشارة (لمنع التذبذب)
-    private var signalLockUntil = 0L
-    
-    // محرك النطق الصوتي
-    private var tts: TextToSpeech? = null
-
-    private val scanRunnable = object : Runnable {
-        override fun run() {
-            captureAndAnalyze()
-            handler.postDelayed(this, 1000)
-        }
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onCreate() {
-        super.onCreate()
-        startForegroundNotification()
-        setupOverlay()
-
-        // تهيئة محرك الصوت باللغة العربية
-        tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val result = tts?.setLanguage(Locale("ar"))
-                if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts?.setLanguage(Locale.US)
-                }
-            }
-        }
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val resultCode = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
-        val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent?.getParcelableExtra("RESULT_DATA", Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent?.getParcelableExtra("RESULT_DATA")
-        }
-
-        if (resultCode == Activity.RESULT_OK && resultData != null && mediaProjection == null) {
-            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjection = mpm.getMediaProjection(resultCode, resultData)
-
-            mediaProjection?.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() {
-                    super.onStop()
-                    handler.removeCallbacks(scanRunnable)
-                    stopSelf()
-                }
-            }, handler)
-
-            setupVirtualDisplay()
-            handler.post(scanRunnable)
-        }
-        return START_NOT_STICKY
-    }
-
-    private fun startForegroundNotification() {
-        val channelId = "pocket_vision_channel"
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(channelId, "Pocket Algo Vision", NotificationManager.IMPORTANCE_LOW)
-            nm.createNotificationChannel(ch)
-        }
-        val notif: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("Pocket Algo Vision")
-            .setContentText("الماسح الضوئي للشموع يعمل")
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .build()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(1001, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        } else {
-            startForeground(1001, notif)
-        }
-    }
-
-    private fun setupOverlay() {
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        overlayView = LayoutInflater.from(this).inflate(R.layout.overlay_hud, null)
-
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-
-        layoutParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 220
-        }
-
-        windowManager.addView(overlayView, layoutParams)
-
-        var initialX = 0
-        var initialY = 0
-        var initialTouchX = 0f
-        var initialTouchY = 0f
-
-        overlayView.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = layoutParams.x
-                    initialY = layoutParams.y
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    layoutParams.x = initialX + (event.rawX - initialTouchX).toInt()
-                    layoutParams.y = initialY + (event.rawY - initialTouchY).toInt()
-                    windowManager.updateViewLayout(overlayView, layoutParams)
-                    true
-                }
-                else -> false
-            }
-        }
-
-        val body = overlayView.findViewById<View>(R.id.hudBody)
-        val reason = overlayView.findViewById<TextView>(R.id.tvBreakdown)
-        overlayView.findViewById<TextView>(R.id.btnMin).setOnClickListener {
-            isMinimized = !isMinimized
-            body.visibility = if (isMinimized) View.GONE else View.VISIBLE
-            reason.visibility = if (isMinimized) View.GONE else View.VISIBLE
-        }
-        overlayView.findViewById<TextView>(R.id.btnClose).setOnClickListener {
-            stopSelf()
-        }
-    }
-
-    private fun setupVirtualDisplay() {
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        windowManager.defaultDisplay.getRealMetrics(metrics)
-        scanWidth = (metrics.widthPixels / 2).coerceAtLeast(360)
-        scanHeight = (metrics.heightPixels / 2).coerceAtLeast(640)
-
-        imageReader = ImageReader.newInstance(scanWidth, scanHeight, PixelFormat.RGBA_8888, 2)
-        virtualDisplay = mediaProjection?.createVirtualDisplay(
-            "PocketVisionCapture",
-            scanWidth,
-            scanHeight,
-            metrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader?.surface,
-            null,
-            null
-        )
-    }
-
-    private fun captureAndAnalyze() {
-        val image = imageReader?.acquireLatestImage() ?: return
-        try {
-            val plane = image.planes[0]
-            val buffer = plane.buffer
-            val pixelStride = plane.pixelStride
-            val rowStride = plane.rowStride
-            val rowPadding = rowStride - pixelStride * scanWidth
-            val bmp = Bitmap.createBitmap(scanWidth + rowPadding / pixelStride, scanHeight, Bitmap.Config.ARGB_8888)
-            bmp.copyPixelsFromBuffer(buffer)
-            val cropped = Bitmap.createBitmap(bmp, 0, 0, scanWidth, scanHeight)
-            bmp.recycle()
-
-            val res = ChartOpticalAnalyzer.analyzeBitmap(cropped)
-            cropped.recycle()
-
-            overlayView.findViewById<TextView>(R.id.tvScore).text = res.score.toString()
-            overlayView.findViewById<TextView>(R.id.tvCandlesInfo).text = "M1 • ${res.candleCount} شمعة"
-            overlayView.findViewById<TextView>(R.id.tvBreakdown).text = res.breakdown
-
-            val warning = overlayView.findViewById<TextView>(R.id.tvConflictWarning)
-            if (res.isConflict) {
-                warning.text = "⚠️ تضارب! تم رفض الإشارة"
-                warning.visibility = View.VISIBLE
-            } else {
-                warning.visibility = View.GONE
-            }
-
-            val pill = overlayView.findViewById<TextView>(R.id.tvSignalPill)
-            when (res.direction) {
-                "CALL" -> { pill.text = "▲ CALL"; pill.setBackgroundResource(R.drawable.bg_pill_call) }
-                "PUT" -> { pill.text = "▼ PUT"; pill.setBackgroundResource(R.drawable.bg_pill_put) }
-                else -> { pill.text = "⏳ WAIT"; pill.setBackgroundResource(R.drawable.bg_pill_wait) }
-            }
-
-            // --- 🛑 نظام قفل الإشارة (لمنع التذبذب) ---
-            val currentTime = System.currentTimeMillis()
-            
-            if (res.direction != "WAIT" && currentTime > signalLockUntil) {
-                if (res.direction != lastSavedSignal) {
-                    lastSavedSignal = res.direction
-                    
-                    // قفل الإشارة لمدة 15 ثانية (15000 مللي ثانية)
-                    signalLockUntil = currentTime + 15000 
-                    
-                    saveSignalToLog(res.direction, res.score, res.breakdown)
-                    val textToSpeak = if (res.direction == "CALL") "شراء، توافق صاعد" else "بيع، توافق هابط"
-                    tts?.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "SignalTTS")
-                }
-            } else if (res.direction == "WAIT") {
-                lastSavedSignal = "WAIT"
-            }
-
-        } catch (_: Exception) {
-        } finally {
-            image.close()
-        }
-    }
-
-    private fun saveSignalToLog(direction: String, score: Int, breakdown: String) {
-        val prefs = getSharedPreferences("TradeLog", Context.MODE_PRIVATE)
-        val currentLog = prefs.getString("logs", "") ?: ""
-        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        val newEntry = "$time | $direction | Score: $score%\n$breakdown\n---\n"
-        val lines = currentLog.split("---\n").filter { it.isNotBlank() }
-        val updatedLog = (lines + newEntry).takeLast(5).joinToString("---\n")
-        prefs.edit().putString("logs", updatedLog).apply()
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        handler.removeCallbacks(scanRunnable)
-        virtualDisplay?.release()
-        imageReader?.close()
-        mediaProjection?.stop()
-        if (::overlayView.isInitialized) {
-            try { windowManager.removeView(overlayView) } catch (_: Exception) {}
-        }
-        tts?.stop()
-        tts?.shutdown()
-    }
-}
+    <TextView android:id="@+id/tvConflictWarning" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:gravity="center" android:text="" android:textColor="#FBBF24" android:textSize="10sp" android:textStyle="bold" android:visibility="gone" />
+</LinearLayout>
