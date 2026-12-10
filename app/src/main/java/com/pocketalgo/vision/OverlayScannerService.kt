@@ -48,6 +48,9 @@ class OverlayScannerService : Service() {
     private var scanHeight = 960
     private var lastSavedSignal = "WAIT"
     
+    // ⏱️ متغير قفل الإشارة (لمنع التذبذب)
+    private var signalLockUntil = 0L
+    
     // محرك النطق الصوتي
     private var tts: TextToSpeech? = null
 
@@ -234,11 +237,20 @@ class OverlayScannerService : Service() {
                 else -> { pill.text = "⏳ WAIT"; pill.setBackgroundResource(R.drawable.bg_pill_wait) }
             }
 
-            if (res.direction != "WAIT" && res.direction != lastSavedSignal) {
-                lastSavedSignal = res.direction
-                saveSignalToLog(res.direction, res.score, res.breakdown)
-                val textToSpeak = if (res.direction == "CALL") "شراء، توافق صاعد" else "بيع، توافق هابط"
-                tts?.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "SignalTTS")
+            // --- 🛑 نظام قفل الإشارة (لمنع التذبذب) ---
+            val currentTime = System.currentTimeMillis()
+            
+            if (res.direction != "WAIT" && currentTime > signalLockUntil) {
+                if (res.direction != lastSavedSignal) {
+                    lastSavedSignal = res.direction
+                    
+                    // قفل الإشارة لمدة 15 ثانية (15000 مللي ثانية)
+                    signalLockUntil = currentTime + 15000 
+                    
+                    saveSignalToLog(res.direction, res.score, res.breakdown)
+                    val textToSpeak = if (res.direction == "CALL") "شراء، توافق صاعد" else "بيع، توافق هابط"
+                    tts?.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "SignalTTS")
+                }
             } else if (res.direction == "WAIT") {
                 lastSavedSignal = "WAIT"
             }
