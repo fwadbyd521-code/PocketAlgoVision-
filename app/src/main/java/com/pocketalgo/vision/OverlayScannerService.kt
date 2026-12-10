@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.speech.tts.TextToSpeech
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -27,6 +28,9 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class OverlayScannerService : Service() {
 
@@ -42,6 +46,10 @@ class OverlayScannerService : Service() {
     private var isMinimized = false
     private var scanWidth = 540
     private var scanHeight = 960
+    private var lastSavedSignal = "WAIT"
+    
+    // محرك النطق الصوتي
+    private var tts: TextToSpeech? = null
 
     private val scanRunnable = object : Runnable {
         override fun run() {
@@ -56,6 +64,16 @@ class OverlayScannerService : Service() {
         super.onCreate()
         startForegroundNotification()
         setupOverlay()
+
+        // تهيئة محرك الصوت باللغة العربية
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val result = tts?.setLanguage(Locale("ar"))
+                if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts?.setLanguage(Locale.US)
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -109,12 +127,7 @@ class OverlayScannerService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         overlayView = LayoutInflater.from(this).inflate(R.layout.overlay_hud, null)
 
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
 
         layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -155,7 +168,7 @@ class OverlayScannerService : Service() {
         }
 
         val body = overlayView.findViewById<View>(R.id.hudBody)
-        val reason = overlayView.findViewById<TextView>(R.id.tvReason)
+        val reason = overlayView.findViewById<TextView>(R.id.tvBreakdown)
         overlayView.findViewById<TextView>(R.id.btnMin).setOnClickListener {
             isMinimized = !isMinimized
             body.visibility = if (isMinimized) View.GONE else View.VISIBLE
@@ -194,11 +207,7 @@ class OverlayScannerService : Service() {
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
             val rowPadding = rowStride - pixelStride * scanWidth
-            val bmp = Bitmap.createBitmap(
-                scanWidth + rowPadding / pixelStride,
-                scanHeight,
-                Bitmap.Config.ARGB_8888
-            )
+            val bmp = Bitmap.createBitmap(scanWidth + rowPadding / pixelStride, scanHeight, Bitmap.Config.ARGB_8888)
             bmp.copyPixelsFromBuffer(buffer)
             val cropped = Bitmap.createBitmap(bmp, 0, 0, scanWidth, scanHeight)
             bmp.recycle()
@@ -209,11 +218,11 @@ class OverlayScannerService : Service() {
             overlayView.findViewById<TextView>(R.id.tvScore).text = res.score.toString()
             overlayView.findViewById<TextView>(R.id.tvCandlesInfo).text = "M1 • ${res.candleCount} شمعة"
             overlayView.findViewById<TextView>(R.id.tvBreakdown).text = res.breakdown
-            overlayView.findViewById<TextView>(R.id.tvReason).text = res.reason
+            overlayView.findViewById<TextView>(R.id.tvMTF).text = "MTF: ${res.mtfStatus}"
 
             val warning = overlayView.findViewById<TextView>(R.id.tvConflictWarning)
             if (res.isConflict) {
-                warning.text = "⚠️ تضارب في المؤشرات! تم رفض الإشارة"
+                warning.text = "⚠️ تضارب! تم رفض الإشارة"
                 warning.visibility = View.VISIBLE
             } else {
                 warning.visibility = View.GONE
@@ -221,23 +230,34 @@ class OverlayScannerService : Service() {
 
             val pill = overlayView.findViewById<TextView>(R.id.tvSignalPill)
             when (res.direction) {
-                "CALL" -> {
-                    pill.text = "▲ CALL"
-                    pill.setBackgroundResource(R.drawable.bg_pill_call)
-                }
-                "PUT" -> {
-                    pill.text = "▼ PUT"
-                    pill.setBackgroundResource(R.drawable.bg_pill_put)
-                }
-                else -> {
-                    pill.text = "⏳ WAIT"
-                    pill.setBackgroundResource(R.drawable.bg_pill_wait)
-                }
+                "CALL" -> { pill.text = "▲ CALL"; pill.setBackgroundResource(R.drawable.bg_pill_call) }
+                "PUT" -> { pill.text = "▼ PUT"; pill.setBackgroundResource(R.drawable.bg_pill_put) }
+                else -> { pill.text = "⏳ WAIT"; pill.setBackgroundResource(R.drawable.bg_pill_wait) }
             }
+
+            if (res.direction != "WAIT" && res.direction != lastSavedSignal) {
+                lastSavedSignal = res.direction
+                saveSignalToLog(res.direction, res.score, res.breakdown)
+                val textToSpeak = if (res.direction == "CALL") "شراء، توافق صاعد" else "بيع، توافق هابط"
+                tts?.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, null, "SignalTTS")
+            } else if (res.direction == "WAIT") {
+                lastSavedSignal = "WAIT"
+            }
+
         } catch (_: Exception) {
         } finally {
             image.close()
         }
+    }
+
+    private fun saveSignalToLog(direction: String, score: Int, breakdown: String) {
+        val prefs = getSharedPreferences("TradeLog", Context.MODE_PRIVATE)
+        val currentLog = prefs.getString("logs", "") ?: ""
+        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        val newEntry = "$time | $direction | Score: $score%\n$breakdown\n---\n"
+        val lines = currentLog.split("---\n").filter { it.isNotBlank() }
+        val updatedLog = (lines + newEntry).takeLast(5).joinToString("---\n")
+        prefs.edit().putString("logs", updatedLog).apply()
     }
 
     override fun onDestroy() {
@@ -249,5 +269,7 @@ class OverlayScannerService : Service() {
         if (::overlayView.isInitialized) {
             try { windowManager.removeView(overlayView) } catch (_: Exception) {}
         }
+        tts?.stop()
+        tts?.shutdown()
     }
 }
