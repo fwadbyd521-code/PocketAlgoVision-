@@ -218,7 +218,6 @@ class OverlayScannerService : Service() {
             overlayView.findViewById<TextView>(R.id.tvScore).text = res.score.toString()
             overlayView.findViewById<TextView>(R.id.tvCandlesInfo).text = "M1 • ${res.candleCount} شمعة"
             overlayView.findViewById<TextView>(R.id.tvBreakdown).text = res.breakdown
-            overlayView.findViewById<TextView>(R.id.tvMTF).text = "MTF: ${res.mtfStatus}"
 
             val warning = overlayView.findViewById<TextView>(R.id.tvConflictWarning)
             if (res.isConflict) {
