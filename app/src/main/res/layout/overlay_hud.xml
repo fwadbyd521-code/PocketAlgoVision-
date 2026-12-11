@@ -7,20 +7,16 @@
     android:orientation="vertical"
     android:padding="14dp">
 
-    <!-- شريط العنوان مع زر المسح اليدوي -->
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:layout_marginBottom="10dp">
         <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⚡ AI Vision Terminal" android:textColor="#38BDF8" android:textSize="14sp" android:textStyle="bold" />
         
-        <!-- زر المسح المباشر -->
         <TextView android:id="@+id/btnScanNow" android:layout_width="30dp" android:layout_height="30dp" android:gravity="center" android:text="🔍" android:textSize="16sp" android:background="#1E293B" android:layout_marginEnd="8dp" android:layout_marginRight="8dp" />
         <TextView android:id="@+id/btnMin" android:layout_width="30dp" android:layout_height="30dp" android:gravity="center" android:text="−" android:textColor="#FFFFFF" android:textSize="20sp" android:textStyle="bold" />
         <TextView android:id="@+id/btnClose" android:layout_width="30dp" android:layout_height="30dp" android:gravity="center" android:text="×" android:textColor="#EF4444" android:textSize="20sp" android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- منطقة الإشارة والسكور -->
     <LinearLayout android:id="@+id/hudBody" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
         
-        <!-- السكور -->
         <FrameLayout android:layout_width="85dp" android:layout_height="85dp" android:background="@drawable/bg_pill_wait">
             <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
                 <TextView android:id="@+id/tvScore" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" android:textColor="#FFFFFF" android:textSize="28sp" android:textStyle="bold" />
@@ -28,11 +24,9 @@
             </LinearLayout>
         </FrameLayout>
 
-        <!-- الإشارة -->
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="14dp" android:layout_weight="1" android:orientation="vertical">
             <TextView android:id="@+id/tvSignalPill" android:layout_width="match_parent" android:layout_height="50dp" android:background="@drawable/bg_pill_wait" android:gravity="center" android:text="⏳ WAIT" android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" android:elevation="4dp"/>
             
-            <!-- شريط تقدم قوة الإشارة -->
             <ProgressBar android:id="@+id/progressScore" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="6dp" android:layout_marginTop="8dp" android:progressTint="#22D3EE" android:progressBackgroundTint="#334155" android:max="100" android:progress="0" />
             
             <TextView android:id="@+id/tvCandlesInfo" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:gravity="center" android:text="M1 • 0 شمعة" android:textColor="#CBD5E1" android:textSize="11sp" />
@@ -41,15 +35,14 @@
 
     <View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginTop="12dp" android:layout_marginBottom="8dp" android:background="#33FFFFFF" />
 
-    <!-- نظام السوق -->
-    <TextView android:id="@+id/tvRegime" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="نظام السوق: جاري التحليل..." android:textColor="#FBBF24" android:textSize="12sp" android:textStyle="bold" android:layout_marginBottom="6dp" />
+    <!-- نظام السوق و MTF -->
+    <TextView android:id="@+id/tvRegime" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="نظام السوق: جاري التحليل..." android:textColor="#FBBF24" android:textSize="12sp" android:textStyle="bold" android:layout_marginBottom="4dp" />
+    <TextView android:id="@+id/tvMtf" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="MTF: ---" android:textColor="#38BDF8" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp" />
 
-    <!-- تحذير بولينجر -->
-    <TextView android:id="@+id/tvSqueeze" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="" android:textColor="#EF4444" android:textSize="11sp" android:textStyle="bold" android:visibility="gone" android:layout_marginBottom="6dp" />
+    <!-- نتيجة المسح البصري المباشر -->
+    <TextView android:id="@+id/tvScanResult" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="" android:textColor="#10B981" android:textSize="11sp" android:textStyle="bold" android:visibility="gone" android:layout_marginBottom="4dp" />
 
-    <!-- تفاصيل المؤشرات -->
     <TextView android:id="@+id/tvBreakdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="EMA: -- | RSI: --" android:textColor="#94A3B8" android:textSize="11sp" android:fontFamily="monospace" />
 
-    <!-- تحذير التضارب -->
     <TextView android:id="@+id/tvConflictWarning" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:padding="4dp" android:text="" android:textColor="#000000" android:background="#FBBF24" android:textSize="11sp" android:textStyle="bold" android:visibility="gone" />
 </LinearLayout>
