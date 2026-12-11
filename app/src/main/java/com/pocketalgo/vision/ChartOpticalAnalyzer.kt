@@ -23,7 +23,7 @@ data class SignalResult(
     val breakdown: String,
     val isConflict: Boolean,
     val marketRegime: String,
-    val squeezeAlert: String
+    val mtfStatus: String
 )
 
 object ChartOpticalAnalyzer {
@@ -31,7 +31,6 @@ object ChartOpticalAnalyzer {
     fun analyzeBitmap(bmp: Bitmap): SignalResult {
         val w = bmp.width
         val h = bmp.height
-        // توسيع نطاق المسح ليشمل الشاشة بالكامل تقريباً
         val xStart = (w * 0.02).toInt()
         val xEnd = (w * 0.98).toInt()
         val yStart = (h * 0.05).toInt()
@@ -48,8 +47,7 @@ object ChartOpticalAnalyzer {
         var barBottom = yStart
         var barCols = 0
 
-        // دقة مسح أعلى لاكتشاف الشموع الصغيرة
-        val stepX = max(1, (xEnd - xStart) / 200) 
+        val stepX = max(1, (xEnd - xStart) / 200)
         val stepY = max(1, (yEnd - yStart) / 200)
 
         for (x in xStart until xEnd step stepX) {
@@ -64,7 +62,6 @@ object ChartOpticalAnalyzer {
                 val g = Color.green(px)
                 val b = Color.blue(px)
 
-                // حساسية عالية لالتقاط الشموع الباهتة وتجاهل الخطوط الرمادية
                 val isGreen = g > r + 15 && g > b + 10 && g > 50
                 val isRed = r > g + 15 && r > b + 10 && r > 50
 
@@ -79,7 +76,6 @@ object ChartOpticalAnalyzer {
                 }
             }
 
-            // يجب أن يكون هناك على الأقل 3 بكسلات ملونة لاعتبارها شمعة (لتجاهل المؤشرات)
             val hasCandle = (greenCount >= 3 || redCount >= 3)
             val isBullCol = greenCount >= redCount
 
@@ -112,67 +108,60 @@ object ChartOpticalAnalyzer {
         }
 
         if (candles.size < 10) {
-            return SignalResult("WAIT", 0, candles.size, "لم يتم اكتشاف شموع كافية", "", false, "غير محدد", "")
+            return SignalResult("WAIT", 0, candles.size, "شموع قليلة", "", false, "غير محدد", "")
         }
 
         val closes = candles.map { it.close }
         val curPrice = closes.last()
 
+        // 1. حساب ATR (متوسط المدى الحقيقي) لقياس التقلب
+        val atr = calcATR(candles, 14)
+        val volatility = if (curPrice > 0) (atr / curPrice) * 100 else 0.0
+
+        // 2. المؤشرات مع RSI التكيفي
+        val ema9 = calcEMA(closes, 9)
+        val ema21 = calcEMA(closes, 21)
+        val rsi = calcAdaptiveRSI(closes, volatility)
+        val macd = calcMACD(closes)
+
+        // 3. تحليل الأطر الزمنية (MTF)
+        val half = candles.size / 2
+        val shortTermTrend = getTrend(candles.subList(half, candles.size)) // الترند القريب
+        val longTermTrend = getTrend(candles.subList(0, half))            // الترند البعيد
+        
+        var mtfStatus = "متباين ⚠️"
+        if (shortTermTrend == longTermTrend) mtfStatus = "توافق $shortTermTrend 🔥"
+
         var bullPts = 0.0
         var bearPts = 0.0
         val bDown = mutableListOf<String>()
 
-        // --- 1. فلتر الترند ونظام السوق (Trend & Regime) ---
-        val half = candles.size / 2
-        val firstHalfAvg = candles.take(half).map { it.close }.average()
-        val secondHalfAvg = candles.takeLast(half).map { it.close }.average()
-        
-        val isUptrend = secondHalfAvg > firstHalfAvg * 1.0005
-        val isDowntrend = secondHalfAvg < firstHalfAvg * 0.9995
-        
-        var marketRegime = "سوق عرضي"
-        if (isUptrend) {
-            bullPts += 5.0
-            bDown.add("ترند صاعد:+5.0")
-            marketRegime = "اتجاه صاعد قوي"
-        } else if (isDowntrend) {
-            bearPts += 5.0
-            bDown.add("ترند هابط:-5.0")
-            marketRegime = "اتجاه هابط قوي"
-        }
+        // --- الترند العام ---
+        if (longTermTrend == "CALL") { bullPts += 3.0; bDown.add("ترند عام:+3.0") }
+        else if (longTermTrend == "PUT") { bearPts += 3.0; bDown.add("ترند عام:-3.0") }
 
-        // --- 2. المؤشرات ---
-        val ema9 = calcEMA(closes, 9)
-        val ema21 = calcEMA(closes, 21)
-        val rsi = calcRSI(closes, 14)
-        val macd = calcMACD(closes)
+        // --- الترند القريب (MTF) ---
+        if (shortTermTrend == "CALL" && longTermTrend == "CALL") { bullPts += 2.0; bDown.add("MTF:+2.0") }
+        else if (shortTermTrend == "PUT" && longTermTrend == "PUT") { bearPts += 2.0; bDown.add("MTF:-2.0") }
 
+        // --- المؤشرات ---
         if (ema9 != null && ema21 != null) {
-            if (curPrice > ema9 && ema9 > ema21 && isUptrend) { bullPts += 2.0; bDown.add("EMA:+2.0") }
-            else if (curPrice < ema9 && ema9 < ema21 && isDowntrend) { bearPts += 2.0; bDown.add("EMA:-2.0") }
+            if (curPrice > ema9 && ema9 > ema21) { bullPts += 2.0; bDown.add("EMA:+2.0") }
+            else if (curPrice < ema9 && ema9 < ema21) { bearPts += 2.0; bDown.add("EMA:-2.0") }
         }
 
         if (rsi != null) {
-            if (rsi > 70.0 && isDowntrend) { bearPts += 2.0; bDown.add("RSI:-2.0") }
-            else if (rsi < 30.0 && isUptrend) { bullPts += 2.0; bDown.add("RSI:+2.0") }
+            // إذا كان التقلب عالياً، نرفع حساسية التشبع
+            val ob = if (volatility > 0.5) 75.0 else 70.0
+            val os = if (volatility > 0.5) 25.0 else 30.0
+
+            if (rsi <= os) { bullPts += 2.0; bDown.add("RSI:+2.0") }
+            else if (rsi >= ob) { bearPts += 2.0; bDown.add("RSI:-2.0") }
         }
 
         if (macd != null) {
-            if (macd.first > 0 && macd.second > 0 && isUptrend) { bullPts += 1.5; bDown.add("MACD:+1.5") }
-            else if (macd.first < 0 && macd.second < 0 && isDowntrend) { bearPts += 1.5; bDown.add("MACD:-1.5") }
-        }
-
-        // --- 3. بولينجر باند (Bollinger Squeeze) ---
-        var squeezeAlert = ""
-        if (closes.size >= 20) {
-            val bb = calcBollinger(closes, 20)
-            if (bb != null) {
-                val bandwidth = (bb.second - bb.first) / bb.third * 100
-                if (bandwidth < 0.05) {
-                    squeezeAlert = "⚠️ انفجار بولينجر (Squeeze)!"
-                    marketRegime = "ترقب انفجار سعري"
-                }
-            }
+            if (macd.first > 0 && macd.second > 0) { bullPts += 1.5; bDown.add("MACD:+1.5") }
+            else if (macd.first < 0 && macd.second < 0) { bearPts += 1.5; bDown.add("MACD:-1.5") }
         }
 
         val totalPts = bullPts + bearPts
@@ -181,12 +170,18 @@ object ChartOpticalAnalyzer {
         val confidence = if (totalPts > 0) (topScore / totalPts) * 100 else 0.0
         val breakdownStr = bDown.take(3).joinToString(" | ")
 
-        if ((bullPts > 2.0 && bearPts > 2.0) || (!isUptrend && !isDowntrend)) {
-            return SignalResult("WAIT", scorePct, candles.size, "تضارب / سوق عرضي", breakdownStr, true, marketRegime, squeezeAlert)
+        var regime = "سوق عرضي"
+        if (volatility > 0.3) regime = "سوق متقلب حاد"
+        else if (longTermTrend == "CALL") regime = "اتجاه صاعد"
+        else if (longTermTrend == "PUT") regime = "اتجاه هابط"
+
+        // رفض الإشارة عند تضارب الأطر
+        if (mtfStatus.contains("متباين") || abs(bullPts - bearPts) < 2.0) {
+            return SignalResult("WAIT", scorePct, candles.size, "تضارب الأطر/المؤشرات", breakdownStr, true, regime, mtfStatus)
         }
 
-        if (topScore < 8.0 || confidence < 75.0) {
-            return SignalResult("WAIT", scorePct, candles.size, "إشارة غير مؤكدة", breakdownStr, false, marketRegime, squeezeAlert)
+        if (topScore < 7.0 || confidence < 70.0) {
+            return SignalResult("WAIT", scorePct, candles.size, "إشارة غير مؤكدة", breakdownStr, false, regime, mtfStatus)
         }
 
         val isCall = bullPts > bearPts
@@ -197,20 +192,30 @@ object ChartOpticalAnalyzer {
             reason = if (isCall) "شراء مؤكد" else "بيع مؤكد",
             breakdown = breakdownStr,
             isConflict = false,
-            marketRegime = marketRegime,
-            squeezeAlert = squeezeAlert
+            marketRegime = regime,
+            mtfStatus = mtfStatus
         )
     }
 
-    private fun calcEMA(values: List<Double>, period: Int): Double? {
-        if (values.size < period) return null
-        val k = 2.0 / (period + 1)
-        var ema = values.take(period).average()
-        for (i in period until values.size) { ema = values[i] * k + ema * (1.0 - k) }
-        return ema
+    private fun getTrend(candles: List<OpticalCandle>): String {
+        if (candles.size < 3) return "WAIT"
+        return if (candles.last().close > candles.first().close) "CALL" else "PUT"
     }
 
-    private fun calcRSI(closes: List<Double>, period: Int): Double? {
+    private fun calcATR(candles: List<OpticalCandle>, period: Int): Double {
+        if (candles.size < period + 1) return 0.0
+        var sum = 0.0
+        for (i in (candles.size - period) until candles.size) {
+            val highLow = candles[i].high - candles[i].low
+            val highClose = abs(candles[i].high - candles[i - 1].close)
+            val lowClose = abs(candles[i].low - candles[i - 1].close)
+            sum += max(highLow, max(highClose, lowClose))
+        }
+        return sum / period
+    }
+
+    private fun calcAdaptiveRSI(closes: List<Double>, volatility: Double): Double? {
+        val period = if (volatility > 0.5) 10 else if (volatility < 0.1) 18 else 14
         if (closes.size <= period) return null
         var gains = 0.0; var losses = 0.0
         for (i in (closes.size - period) until closes.size) {
@@ -222,20 +227,19 @@ object ChartOpticalAnalyzer {
         return 100.0 - 100.0 / (1.0 + rs)
     }
 
+    private fun calcEMA(values: List<Double>, period: Int): Double? {
+        if (values.size < period) return null
+        val k = 2.0 / (period + 1)
+        var ema = values.take(period).average()
+        for (i in period until values.size) { ema = values[i] * k + ema * (1.0 - k) }
+        return ema
+    }
+
     private fun calcMACD(values: List<Double>): Pair<Double, Double>? {
         if (values.size < 35) return null
         val ema12 = calcEMA(values, 12) ?: return null
         val ema26 = calcEMA(values, 26) ?: return null
         val macdLine = ema12 - ema26
         return Pair(macdLine, macdLine * 0.2)
-    }
-
-    private fun calcBollinger(closes: List<Double>, period: Int): Triple<Double, Double, Double>? {
-        if (closes.size < period) return null
-        val slice = closes.takeLast(period)
-        val mean = slice.average()
-        val variance = slice.map { (it - mean) * (it - mean) }.average()
-        val std = sqrt(variance)
-        return Triple(mean - 2.0 * std, mean + 2.0 * std, mean)
     }
 }
