@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -26,7 +27,9 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -65,10 +68,7 @@ class OverlayScannerService : Service() {
         setupOverlay()
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val result = tts?.setLanguage(Locale("ar"))
-                if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts?.setLanguage(Locale.US)
-                }
+                tts?.setLanguage(Locale("ar"))
             }
         }
     }
@@ -85,7 +85,6 @@ class OverlayScannerService : Service() {
         if (resultCode == Activity.RESULT_OK && resultData != null && mediaProjection == null) {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = mpm.getMediaProjection(resultCode, resultData)
-
             mediaProjection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
                     super.onStop()
@@ -93,7 +92,6 @@ class OverlayScannerService : Service() {
                     stopSelf()
                 }
             }, handler)
-
             setupVirtualDisplay()
             handler.post(scanRunnable)
         }
@@ -112,7 +110,6 @@ class OverlayScannerService : Service() {
             .setContentText("الماسح الضوئي للشموع يعمل")
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .build()
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(1001, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } else {
@@ -134,8 +131,8 @@ class OverlayScannerService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 220
+            x = 50
+            y = 250
         }
 
         windowManager.addView(overlayView, layoutParams)
@@ -165,14 +162,24 @@ class OverlayScannerService : Service() {
         }
 
         val body = overlayView.findViewById<View>(R.id.hudBody)
-        val reason = overlayView.findViewById<TextView>(R.id.tvBreakdown)
+        val regime = overlayView.findViewById<TextView>(R.id.tvRegime)
+        
         overlayView.findViewById<TextView>(R.id.btnMin).setOnClickListener {
             isMinimized = !isMinimized
             body.visibility = if (isMinimized) View.GONE else View.VISIBLE
-            reason.visibility = if (isMinimized) View.GONE else View.VISIBLE
+            regime.visibility = if (isMinimized) View.GONE else View.VISIBLE
         }
+        
         overlayView.findViewById<TextView>(R.id.btnClose).setOnClickListener {
             stopSelf()
+        }
+
+        // 🛑 زر المسح اليدوي المباشر
+        overlayView.findViewById<TextView>(R.id.btnScanNow).setOnClickListener {
+            Toast.makeText(this, "جاري المسح المباشر...", Toast.LENGTH_SHORT).show()
+            handler.removeCallbacks(scanRunnable) // إيقاف المسح التلقائي مؤقتاً
+            captureAndAnalyze() // تنفيذ المسح فوراً
+            handler.postDelayed(scanRunnable, 3000) // إعادة المسح التلقائي بعد 3 ثواني
         }
     }
 
@@ -212,19 +219,41 @@ class OverlayScannerService : Service() {
             val res = ChartOpticalAnalyzer.analyzeBitmap(cropped)
             cropped.recycle()
 
-            overlayView.findViewById<TextView>(R.id.tvScore).text = res.score.toString()
+            val tvScore = overlayView.findViewById<TextView>(R.id.tvScore)
+            val progressScore = overlayView.findViewById<ProgressBar>(R.id.progressScore)
+            val tvRegime = overlayView.findViewById<TextView>(R.id.tvRegime)
+            val tvSqueeze = overlayView.findViewById<TextView>(R.id.tvSqueeze)
+            val pill = overlayView.findViewById<TextView>(R.id.tvSignalPill)
+
+            tvScore.text = res.score.toString()
             overlayView.findViewById<TextView>(R.id.tvCandlesInfo).text = "M1 • ${res.candleCount} شمعة"
             overlayView.findViewById<TextView>(R.id.tvBreakdown).text = res.breakdown
+            progressScore.progress = res.score
+
+            tvRegime.text = "نظام السوق: ${res.marketRegime}"
+            if (res.marketRegime.contains("صاعد")) {
+                tvRegime.setTextColor(Color.parseColor("#10B981"))
+            } else if (res.marketRegime.contains("هابط")) {
+                tvRegime.setTextColor(Color.parseColor("#EF4444"))
+            } else {
+                tvRegime.setTextColor(Color.parseColor("#FBBF24"))
+            }
+
+            if (res.squeezeAlert.isNotEmpty()) {
+                tvSqueeze.text = res.squeezeAlert
+                tvSqueeze.visibility = View.VISIBLE
+            } else {
+                tvSqueeze.visibility = View.GONE
+            }
 
             val warning = overlayView.findViewById<TextView>(R.id.tvConflictWarning)
             if (res.isConflict) {
-                warning.text = "⚠️ تضارب! تم رفض الإشارة"
+                warning.text = "⚠️ تضارب قوي! تم رفض الإشارة"
                 warning.visibility = View.VISIBLE
             } else {
                 warning.visibility = View.GONE
             }
 
-            val pill = overlayView.findViewById<TextView>(R.id.tvSignalPill)
             when (res.direction) {
                 "CALL" -> { pill.text = "▲ CALL"; pill.setBackgroundResource(R.drawable.bg_pill_call) }
                 "PUT" -> { pill.text = "▼ PUT"; pill.setBackgroundResource(R.drawable.bg_pill_put) }
@@ -232,7 +261,6 @@ class OverlayScannerService : Service() {
             }
 
             val currentTime = System.currentTimeMillis()
-            
             if (res.direction != "WAIT" && currentTime > signalLockUntil) {
                 if (res.direction != lastSavedSignal) {
                     lastSavedSignal = res.direction
