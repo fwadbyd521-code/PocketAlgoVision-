@@ -5,6 +5,7 @@ import android.graphics.Color
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 data class OpticalCandle(
     val open: Double,
@@ -20,7 +21,9 @@ data class SignalResult(
     val candleCount: Int,
     val reason: String,
     val breakdown: String,
-    val isConflict: Boolean
+    val isConflict: Boolean,
+    val marketRegime: String,
+    val squeezeAlert: String
 )
 
 object ChartOpticalAnalyzer {
@@ -28,13 +31,14 @@ object ChartOpticalAnalyzer {
     fun analyzeBitmap(bmp: Bitmap): SignalResult {
         val w = bmp.width
         val h = bmp.height
-        val xStart = (w * 0.05).toInt()
-        val xEnd = (w * 0.85).toInt()
-        val yStart = (h * 0.15).toInt()
-        val yEnd = (h * 0.85).toInt()
+        // توسيع نطاق المسح ليشمل الشاشة بالكامل تقريباً
+        val xStart = (w * 0.02).toInt()
+        val xEnd = (w * 0.98).toInt()
+        val yStart = (h * 0.05).toInt()
+        val yEnd = (h * 0.95).toInt()
 
         if (xEnd <= xStart || yEnd <= yStart) {
-            return SignalResult("WAIT", 0, 0, "أبعاد غير صالحة", "", false)
+            return SignalResult("WAIT", 0, 0, "أبعاد غير صالحة", "", false, "غير محدد", "")
         }
 
         val candles = mutableListOf<OpticalCandle>()
@@ -44,8 +48,9 @@ object ChartOpticalAnalyzer {
         var barBottom = yStart
         var barCols = 0
 
-        val stepX = max(1, (xEnd - xStart) / 150)
-        val stepY = max(1, (yEnd - yStart) / 150)
+        // دقة مسح أعلى لاكتشاف الشموع الصغيرة
+        val stepX = max(1, (xEnd - xStart) / 200) 
+        val stepY = max(1, (yEnd - yStart) / 200)
 
         for (x in xStart until xEnd step stepX) {
             var greenCount = 0
@@ -59,8 +64,9 @@ object ChartOpticalAnalyzer {
                 val g = Color.green(px)
                 val b = Color.blue(px)
 
-                val isGreen = g > r + 20 && g > b + 10 && g > 60
-                val isRed = r > g + 20 && r > b + 10 && r > 60
+                // حساسية عالية لالتقاط الشموع الباهتة وتجاهل الخطوط الرمادية
+                val isGreen = g > r + 15 && g > b + 10 && g > 50
+                val isRed = r > g + 15 && r > b + 10 && r > 50
 
                 if (isGreen) {
                     greenCount++
@@ -73,7 +79,8 @@ object ChartOpticalAnalyzer {
                 }
             }
 
-            val hasCandle = (greenCount >= 2 || redCount >= 2)
+            // يجب أن يكون هناك على الأقل 3 بكسلات ملونة لاعتبارها شمعة (لتجاهل المؤشرات)
+            val hasCandle = (greenCount >= 3 || redCount >= 3)
             val isBullCol = greenCount >= redCount
 
             if (hasCandle) {
@@ -104,8 +111,8 @@ object ChartOpticalAnalyzer {
             }
         }
 
-        if (candles.size < 20) {
-            return SignalResult("WAIT", 0, candles.size, "شمعة قليلة - اقترب أكثر", "", false)
+        if (candles.size < 10) {
+            return SignalResult("WAIT", 0, candles.size, "لم يتم اكتشاف شموع كافية", "", false, "غير محدد", "")
         }
 
         val closes = candles.map { it.close }
@@ -115,22 +122,23 @@ object ChartOpticalAnalyzer {
         var bearPts = 0.0
         val bDown = mutableListOf<String>()
 
-        // --- 🛑 1. فلتر الترند الحقيقي (Trend Filter V2) ---
+        // --- 1. فلتر الترند ونظام السوق (Trend & Regime) ---
         val half = candles.size / 2
         val firstHalfAvg = candles.take(half).map { it.close }.average()
         val secondHalfAvg = candles.takeLast(half).map { it.close }.average()
         
         val isUptrend = secondHalfAvg > firstHalfAvg * 1.0005
         val isDowntrend = secondHalfAvg < firstHalfAvg * 0.9995
-
+        
+        var marketRegime = "سوق عرضي"
         if (isUptrend) {
             bullPts += 5.0
             bDown.add("ترند صاعد:+5.0")
+            marketRegime = "اتجاه صاعد قوي"
         } else if (isDowntrend) {
             bearPts += 5.0
             bDown.add("ترند هابط:-5.0")
-        } else {
-            bDown.add("سوق عرضي")
+            marketRegime = "اتجاه هابط قوي"
         }
 
         // --- 2. المؤشرات ---
@@ -154,18 +162,31 @@ object ChartOpticalAnalyzer {
             else if (macd.first < 0 && macd.second < 0 && isDowntrend) { bearPts += 1.5; bDown.add("MACD:-1.5") }
         }
 
+        // --- 3. بولينجر باند (Bollinger Squeeze) ---
+        var squeezeAlert = ""
+        if (closes.size >= 20) {
+            val bb = calcBollinger(closes, 20)
+            if (bb != null) {
+                val bandwidth = (bb.second - bb.first) / bb.third * 100
+                if (bandwidth < 0.05) {
+                    squeezeAlert = "⚠️ انفجار بولينجر (Squeeze)!"
+                    marketRegime = "ترقب انفجار سعري"
+                }
+            }
+        }
+
         val totalPts = bullPts + bearPts
         val topScore = max(bullPts, bearPts)
         val scorePct = ((topScore / 12.0) * 100).toInt().coerceIn(0, 98)
         val confidence = if (totalPts > 0) (topScore / totalPts) * 100 else 0.0
-        val breakdownStr = bDown.take(4).joinToString(" | ")
+        val breakdownStr = bDown.take(3).joinToString(" | ")
 
         if ((bullPts > 2.0 && bearPts > 2.0) || (!isUptrend && !isDowntrend)) {
-            return SignalResult("WAIT", scorePct, candles.size, "تضارب / سوق عرضي", breakdownStr, true)
+            return SignalResult("WAIT", scorePct, candles.size, "تضارب / سوق عرضي", breakdownStr, true, marketRegime, squeezeAlert)
         }
 
         if (topScore < 8.0 || confidence < 75.0) {
-            return SignalResult("WAIT", scorePct, candles.size, "إشارة غير مؤكدة", breakdownStr, false)
+            return SignalResult("WAIT", scorePct, candles.size, "إشارة غير مؤكدة", breakdownStr, false, marketRegime, squeezeAlert)
         }
 
         val isCall = bullPts > bearPts
@@ -175,7 +196,9 @@ object ChartOpticalAnalyzer {
             candleCount = candles.size,
             reason = if (isCall) "شراء مؤكد" else "بيع مؤكد",
             breakdown = breakdownStr,
-            isConflict = false
+            isConflict = false,
+            marketRegime = marketRegime,
+            squeezeAlert = squeezeAlert
         )
     }
 
@@ -205,5 +228,14 @@ object ChartOpticalAnalyzer {
         val ema26 = calcEMA(values, 26) ?: return null
         val macdLine = ema12 - ema26
         return Pair(macdLine, macdLine * 0.2)
+    }
+
+    private fun calcBollinger(closes: List<Double>, period: Int): Triple<Double, Double, Double>? {
+        if (closes.size < period) return null
+        val slice = closes.takeLast(period)
+        val mean = slice.average()
+        val variance = slice.map { (it - mean) * (it - mean) }.average()
+        val std = sqrt(variance)
+        return Triple(mean - 2.0 * std, mean + 2.0 * std, mean)
     }
 }
