@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 data class OpticalCandle(
     val open: Double,
@@ -25,8 +24,7 @@ data class SignalResult(
     val isConflict: Boolean,
     val marketRegime: String,
     val mtfStatus: String,
-    val supportLevel: Double,
-    val resistanceLevel: Double
+    val positionStatus: String // لوصف موقع السعر (قريب من الدعم أو المقاومة)
 )
 
 object ChartOpticalAnalyzer {
@@ -40,7 +38,7 @@ object ChartOpticalAnalyzer {
         val yEnd = (h * 0.95).toInt()
 
         if (xEnd <= xStart || yEnd <= yStart) {
-            return SignalResult("WAIT", 0, 0, 0, 0, "أبعاد غير صالحة", "", false, "غير محدد", "", 0.0, 0.0)
+            return SignalResult("WAIT", 0, 0, 0, 0, "أبعاد غير صالحة", "", false, "غير محدد", "", "")
         }
 
         val candles = mutableListOf<OpticalCandle>()
@@ -53,6 +51,7 @@ object ChartOpticalAnalyzer {
         val stepX = max(1, (xEnd - xStart) / 200)
         val stepY = max(1, (yEnd - yStart) / 200)
 
+        // 1. المسح البصري وبناء الشموع
         for (x in xStart until xEnd step stepX) {
             var greenCount = 0
             var redCount = 0
@@ -111,7 +110,7 @@ object ChartOpticalAnalyzer {
         }
 
         if (candles.size < 5) {
-            return SignalResult("WAIT", 0, candles.size, 0, 0, "شموع قليلة", "", false, "غير محدد", "", 0.0, 0.0)
+            return SignalResult("WAIT", 0, candles.size, 0, 0, "شموع قليلة", "", false, "غير محدد", "", "")
         }
 
         val bullCount = candles.count { it.bull }
@@ -119,12 +118,20 @@ object ChartOpticalAnalyzer {
         val closes = candles.map { it.close }
         val curPrice = closes.last()
 
-        // حساب الدعم والمقاومة
-        val recentCandles = candles.takeLast(20)
-        val support = recentCandles.minOf { it.low }
-        val resistance = recentCandles.maxOf { it.high }
+        // 2. حساب موقع السعر (للنافذة العائمة)
+        val recentCandles = candles.takeLast(15)
+        val recentHigh = recentCandles.maxOf { it.high }
+        val recentLow = recentCandles.minOf { it.low }
+        
+        var posStatus = "في المنتصف"
+        val range = recentHigh - recentLow
+        if (range > 0) {
+            val positionPct = (curPrice - recentLow) / range
+            if (positionPct > 0.8) posStatus = "قريب من المقاومة"
+            else if (positionPct < 0.2) posStatus = "قريب من الدعم"
+        }
 
-        // حساب ATR التقريبي
+        // 3. حساب المؤشرات
         val atr = candles.takeLast(14).map { it.high - it.low }.average()
         val volatility = if (curPrice > 0) (atr / curPrice) * 100 else 0.0
 
@@ -140,6 +147,7 @@ object ChartOpticalAnalyzer {
         var mtfStatus = "متباين ⚠️"
         if (shortTermTrend == longTermTrend) mtfStatus = "توافق $shortTermTrend 🔥"
 
+        // 4. نظام النقاط (التصويت)
         var bullPts = 0.0
         var bearPts = 0.0
         val bDown = mutableListOf<String>()
@@ -178,12 +186,13 @@ object ChartOpticalAnalyzer {
         else if (longTermTrend == "CALL") regime = "اتجاه صاعد"
         else if (longTermTrend == "PUT") regime = "اتجاه هابط"
 
+        // 5. اتخاذ القرار
         if (mtfStatus.contains("متباين") || abs(bullPts - bearPts) < 2.0) {
-            return SignalResult("WAIT", scorePct, candles.size, bullCount, bearCount, "تضارب الأطر/المؤشرات", breakdownStr, true, regime, mtfStatus, support, resistance)
+            return SignalResult("WAIT", scorePct, candles.size, bullCount, bearCount, "تضارب الأطر/المؤشرات", breakdownStr, true, regime, mtfStatus, posStatus)
         }
 
         if (topScore < 7.0 || confidence < 70.0) {
-            return SignalResult("WAIT", scorePct, candles.size, bullCount, bearCount, "إشارة غير مؤكدة", breakdownStr, false, regime, mtfStatus, support, resistance)
+            return SignalResult("WAIT", scorePct, candles.size, bullCount, bearCount, "إشارة غير مؤكدة", breakdownStr, false, regime, mtfStatus, posStatus)
         }
 
         val isCall = bullPts > bearPts
@@ -198,8 +207,7 @@ object ChartOpticalAnalyzer {
             isConflict = false,
             marketRegime = regime,
             mtfStatus = mtfStatus,
-            supportLevel = support,
-            resistanceLevel = resistance
+            positionStatus = posStatus
         )
     }
 
