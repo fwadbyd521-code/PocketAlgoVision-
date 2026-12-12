@@ -55,7 +55,7 @@ class OverlayScannerService : Service() {
 
     private val scanRunnable = object : Runnable {
         override fun run() {
-            captureAndAnalyze(false) // false = ليس مسحاً يدوياً
+            captureAndAnalyze(false)
             handler.postDelayed(this, 1000)
         }
     }
@@ -129,8 +129,8 @@ class OverlayScannerService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 50
-            y = 250
+            x = 40
+            y = 200
         }
 
         windowManager.addView(overlayView, layoutParams)
@@ -160,26 +160,23 @@ class OverlayScannerService : Service() {
         }
 
         val body = overlayView.findViewById<View>(R.id.hudBody)
-        val regime = overlayView.findViewById<TextView>(R.id.tvRegime)
-        val mtf = overlayView.findViewById<TextView>(R.id.tvMtf)
-        val scanResult = overlayView.findViewById<TextView>(R.id.tvScanResult)
         
         overlayView.findViewById<TextView>(R.id.btnMin).setOnClickListener {
             isMinimized = !isMinimized
             body.visibility = if (isMinimized) View.GONE else View.VISIBLE
-            regime.visibility = if (isMinimized) View.GONE else View.VISIBLE
-            mtf.visibility = if (isMinimized) View.GONE else View.VISIBLE
-            if (isMinimized) scanResult.visibility = View.GONE
         }
         
         overlayView.findViewById<TextView>(R.id.btnClose).setOnClickListener {
             stopSelf()
         }
 
-        // 🛑 زر المسح اليدوي (يعرض نتيجة البكسلات فوراً)
+        overlayView.findViewById<TextView>(R.id.btnStop).setOnClickListener {
+            stopSelf()
+        }
+
         overlayView.findViewById<TextView>(R.id.btnScanNow).setOnClickListener {
             handler.removeCallbacks(scanRunnable) 
-            captureAndAnalyze(true) // true = مسح يدوي
+            captureAndAnalyze(true) 
             handler.postDelayed(scanRunnable, 3000) 
         }
     }
@@ -217,38 +214,30 @@ class OverlayScannerService : Service() {
             val cropped = Bitmap.createBitmap(bmp, 0, 0, scanWidth, scanHeight)
             bmp.recycle()
 
-            // إذا كان مسحاً يدوياً، نقوم بعد البكسلات وعرضها للمستخدم
-            if (isManualScan) {
-                val scanRes = performPixelCount(cropped)
-                val tvScanResult = overlayView.findViewById<TextView>(R.id.tvScanResult)
-                tvScanResult.text = scanRes
-                tvScanResult.visibility = View.VISIBLE
-                Toast.makeText(this, "تم المسح: $scanRes", Toast.LENGTH_SHORT).show()
-            }
-
             val res = ChartOpticalAnalyzer.analyzeBitmap(cropped)
             cropped.recycle()
 
-            val tvScore = overlayView.findViewById<TextView>(R.id.tvScore)
-            val progressScore = overlayView.findViewById<ProgressBar>(R.id.progressScore)
-            val tvRegime = overlayView.findViewById<TextView>(R.id.tvRegime)
-            val tvMtf = overlayView.findViewById<TextView>(R.id.tvMtf)
-            val pill = overlayView.findViewById<TextView>(R.id.tvSignalPill)
-
-            tvScore.text = res.score.toString()
-            overlayView.findViewById<TextView>(R.id.tvCandlesInfo).text = "M1 • ${res.candleCount} شمعة"
+            overlayView.findViewById<TextView>(R.id.tvScore).text = res.score.toString()
+            overlayView.findViewById<ProgressBar>(R.id.progressScore).progress = res.score
             overlayView.findViewById<TextView>(R.id.tvBreakdown).text = res.breakdown
-            progressScore.progress = res.score
+            
+            // عرض بيانات البكسلات
+            val pixelData = "رصد ${res.candleCount} شمعة • ${res.bullCount} صاعدة / ${res.bearCount} هابطة"
+            overlayView.findViewById<TextView>(R.id.tvPixelData).text = pixelData
+            
+            // عرض الدعم والمقاومة
+            val srData = "دعم: ${String.format("%.4f", res.supportLevel)} | مقاومة: ${String.format("%.4f", res.resistanceLevel)}"
+            overlayView.findViewById<TextView>(R.id.tvSupportResist).text = srData
 
             // تحديث نظام السوق و MTF
+            val tvRegime = overlayView.findViewById<TextView>(R.id.tvRegime)
             tvRegime.text = "نظام السوق: ${res.marketRegime}"
             if (res.marketRegime.contains("صاعد")) tvRegime.setTextColor(Color.parseColor("#10B981"))
             else if (res.marketRegime.contains("هابط")) tvRegime.setTextColor(Color.parseColor("#EF4444"))
             else tvRegime.setTextColor(Color.parseColor("#FBBF24"))
 
+            val tvMtf = overlayView.findViewById<TextView>(R.id.tvMtf)
             tvMtf.text = "MTF: ${res.mtfStatus}"
-            if (res.mtfStatus.contains("توافق")) tvMtf.setTextColor(Color.parseColor("#10B981"))
-            else tvMtf.setTextColor(Color.parseColor("#FBBF24"))
 
             val warning = overlayView.findViewById<TextView>(R.id.tvConflictWarning)
             if (res.isConflict) {
@@ -258,6 +247,7 @@ class OverlayScannerService : Service() {
                 warning.visibility = View.GONE
             }
 
+            val pill = overlayView.findViewById<TextView>(R.id.tvSignalPill)
             when (res.direction) {
                 "CALL" -> { pill.text = "▲ CALL"; pill.setBackgroundResource(R.drawable.bg_pill_call) }
                 "PUT" -> { pill.text = "▼ PUT"; pill.setBackgroundResource(R.drawable.bg_pill_put) }
@@ -281,25 +271,6 @@ class OverlayScannerService : Service() {
         } finally {
             image.close()
         }
-    }
-
-    // دالة عد البكسلات الخاصة بالمسح اليدوي
-    private fun performPixelCount(bmp: Bitmap): String {
-        var green = 0; var red = 0
-        val w = bmp.width; val h = bmp.height
-        for (x in 0 until w step 10) {
-            for (y in 0 until h step 10) {
-                val px = bmp.getPixel(x, y)
-                val r = Color.red(px); val g = Color.green(px); val b = Color.blue(px)
-                if (g > r + 15 && g > b + 10 && g > 50) green++
-                else if (r > g + 15 && r > b + 10 && r > 50) red++
-            }
-        }
-        val total = green + red
-        if (total == 0) return "لا توجد شموع واضحة"
-        val gPct = (green.toFloat() / total * 100).toInt()
-        val rPct = (red.toFloat() / total * 100).toInt()
-        return "🟢 أخضر: $gPct% | 🔴 أحمر: $rPct%"
     }
 
     private fun saveSignalToLog(direction: String, score: Int, breakdown: String) {
