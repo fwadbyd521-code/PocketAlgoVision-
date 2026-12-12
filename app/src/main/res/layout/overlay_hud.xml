@@ -7,7 +7,7 @@
     android:orientation="vertical"
     android:padding="12dp">
 
-    <!-- Header -->
+    <!-- الشريط العلوي -->
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:layout_marginBottom="8dp">
         <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="⚡ AI Vision Terminal" android:textColor="#38BDF8" android:textSize="13sp" android:textStyle="bold" />
         <TextView android:id="@+id/btnMin" android:layout_width="28dp" android:layout_height="28dp" android:gravity="center" android:text="−" android:textColor="#FFFFFF" android:textSize="18sp" />
@@ -16,13 +16,13 @@
 
     <LinearLayout android:id="@+id/hudBody" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
 
-        <!-- Main Signal Row -->
+        <!-- صف الإشارة والسكور -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
             <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
                 <TextView android:id="@+id/tvSignalPill" android:layout_width="match_parent" android:layout_height="45dp" android:background="@drawable/bg_pill_wait" android:gravity="center" android:text="⏳ WAIT" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" />
                 <ProgressBar android:id="@+id/progressScore" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="4dp" android:progressTint="#22D3EE" android:progressBackgroundTint="#334155" android:max="100" android:progress="0" />
             </LinearLayout>
-            <FrameLayout android:layout_width="70dp" android:layout_height="70dp" android:layout_marginStart="10dp" android:background="@drawable/bg_pill_wait">
+            <FrameLayout android:layout_width="65dp" android:layout_height="65dp" android:layout_marginStart="10dp" android:background="@drawable/bg_pill_wait">
                 <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
                     <TextView android:id="@+id/tvScore" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold" />
                     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="SCORE" android:textColor="#94A3B8" android:textSize="8sp" />
@@ -30,24 +30,43 @@
             </FrameLayout>
         </LinearLayout>
 
-        <!-- System Info -->
-        <TextView android:id="@+id/tvRegime" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="نظام السوق: تحليل..." android:textColor="#FBBF24" android:textSize="10sp" android:textStyle="bold" />
-        <TextView android:id="@+id/tvMtf" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="MTF: ---" android:textColor="#38BDF8" android:textSize="10sp" android:textStyle="bold" />
-
-        <!-- Buttons Row -->
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:orientation="horizontal">
-            <TextView android:id="@+id/btnScanNow" android:layout_width="0dp" android:layout_height="35dp" android:layout_weight="1" android:background="#059669" android:gravity="center" android:text="مسح الشارت 🔍" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" android:layout_marginEnd="4dp"/>
-            <TextView android:id="@+id/btnStop" android:layout_width="0dp" android:layout_height="35dp" android:layout_weight="1" android:background="#DC2626" android:gravity="center" android:text="إيقاف ⏹" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" android:layout_marginStart="4dp"/>
+        <!-- المربعات المطلوبة (الدعم - المقاومة - الشموع) -->
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:orientation="horizontal" android:weightSum="2">
+            <!-- مربع الدعم -->
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="#1E293B" android:orientation="vertical" android:padding="4dp" android:layout_marginEnd="4dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الدعم (Support)" android:textColor="#94A3B8" android:textSize="9sp" />
+                <TextView android:id="@+id/tvSupport" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="---" android:textColor="#10B981" android:textSize="12sp" android:textStyle="bold" />
+            </LinearLayout>
+            <!-- مربع المقاومة -->
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="#1E293B" android:orientation="vertical" android:padding="4dp" android:layout_marginStart="4dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="المقاومة (Resistance)" android:textColor="#94A3B8" android:textSize="9sp" />
+                <TextView android:id="@+id/tvResistance" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="---" android:textColor="#EF4444" android:textSize="12sp" android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
 
-        <!-- Pixel Data -->
-        <TextView android:id="@+id/tvPixelData" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:background="#0F172A" android:padding="4dp" android:text="رصد 0 شمعة • 0 صاعدة / 0 هابطة" android:textColor="#10B981" android:textSize="10sp" android:gravity="center" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal" android:weightSum="2">
+            <!-- مربع الشموع الصاعدة والهابطة -->
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="#1E293B" android:orientation="vertical" android:padding="4dp" android:layout_marginEnd="4dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="عدد الشموع (بكسلات)" android:textColor="#94A3B8" android:textSize="9sp" />
+                <TextView android:id="@+id/tvCandlePixels" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🟢 0 | 🔴 0" android:textColor="#F8FAFC" android:textSize="12sp" android:textStyle="bold" />
+            </LinearLayout>
+            <!-- مربع حالة السوق -->
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="#1E293B" android:orientation="vertical" android:padding="4dp" android:layout_marginStart="4dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="حالة السوق" android:textColor="#94A3B8" android:textSize="9sp" />
+                <TextView android:id="@+id/tvRegime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="---" android:textColor="#FBBF24" android:textSize="12sp" android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
 
-        <!-- S/R Data -->
-        <TextView android:id="@+id/tvSupportResist" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:gravity="center" android:text="الدعم: -- | المقاومة: --" android:textColor="#E2E8F0" android:textSize="10sp" />
-
-        <TextView android:id="@+id/tvBreakdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:gravity="center" android:text="EMA: -- | RSI: --" android:textColor="#94A3B8" android:textSize="10sp" android:fontFamily="monospace" />
+        <!-- تفاصيل المؤشرات -->
+        <TextView android:id="@+id/tvBreakdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:text="EMA: -- | RSI: --" android:textColor="#94A3B8" android:textSize="10sp" android:fontFamily="monospace" />
 
         <TextView android:id="@+id/tvConflictWarning" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:padding="4dp" android:text="" android:textColor="#000000" android:background="#FBBF24" android:textSize="10sp" android:textStyle="bold" android:visibility="gone" />
+
+        <!-- الأزرار (مسح الشارت - مسح الشاشة) -->
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:orientation="horizontal">
+            <TextView android:id="@+id/btnScanChart" android:layout_width="0dp" android:layout_height="38dp" android:layout_weight="1" android:background="#059669" android:gravity="center" android:text="مسح الشارت 🔍" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" android:layout_marginEnd="4dp"/>
+            <TextView android:id="@+id/btnScanScreen" android:layout_width="0dp" android:layout_height="38dp" android:layout_weight="1" android:background="#3B82F6" android:gravity="center" android:text="مسح الشاشة 📸" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" android:layout_marginStart="4dp"/>
+        </LinearLayout>
+
     </LinearLayout>
 </LinearLayout>
