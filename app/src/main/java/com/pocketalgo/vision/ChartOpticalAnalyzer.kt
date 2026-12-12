@@ -5,7 +5,6 @@ import android.graphics.Color
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 
 data class OpticalCandle(
     val open: Double,
@@ -19,11 +18,15 @@ data class SignalResult(
     val direction: String,
     val score: Int,
     val candleCount: Int,
+    val bullCount: Int,
+    val bearCount: Int,
     val reason: String,
     val breakdown: String,
     val isConflict: Boolean,
     val marketRegime: String,
-    val mtfStatus: String
+    val mtfStatus: String,
+    val supportLevel: Double,
+    val resistanceLevel: Double
 )
 
 object ChartOpticalAnalyzer {
@@ -37,7 +40,7 @@ object ChartOpticalAnalyzer {
         val yEnd = (h * 0.95).toInt()
 
         if (xEnd <= xStart || yEnd <= yStart) {
-            return SignalResult("WAIT", 0, 0, "أبعاد غير صالحة", "", false, "غير محدد", "")
+            return SignalResult("WAIT", 0, 0, 0, 0, "أبعاد غير صالحة", "", false, "غير محدد", "", 0.0, 0.0)
         }
 
         val candles = mutableListOf<OpticalCandle>()
@@ -107,27 +110,32 @@ object ChartOpticalAnalyzer {
             }
         }
 
-        if (candles.size < 10) {
-            return SignalResult("WAIT", 0, candles.size, "شموع قليلة", "", false, "غير محدد", "")
+        if (candles.size < 5) {
+            return SignalResult("WAIT", 0, candles.size, 0, 0, "شموع قليلة", "", false, "غير محدد", "", 0.0, 0.0)
         }
 
+        val bullCount = candles.count { it.bull }
+        val bearCount = candles.size - bullCount
         val closes = candles.map { it.close }
         val curPrice = closes.last()
 
-        // 1. حساب ATR (متوسط المدى الحقيقي) لقياس التقلب
-        val atr = calcATR(candles, 14)
+        // حساب الدعم والمقاومة
+        val recentCandles = candles.takeLast(20)
+        val support = recentCandles.minOf { it.low }
+        val resistance = recentCandles.maxOf { it.high }
+
+        // حساب ATR التقريبي
+        val atr = candles.takeLast(14).map { it.high - it.low }.average()
         val volatility = if (curPrice > 0) (atr / curPrice) * 100 else 0.0
 
-        // 2. المؤشرات مع RSI التكيفي
         val ema9 = calcEMA(closes, 9)
         val ema21 = calcEMA(closes, 21)
         val rsi = calcAdaptiveRSI(closes, volatility)
         val macd = calcMACD(closes)
 
-        // 3. تحليل الأطر الزمنية (MTF)
         val half = candles.size / 2
-        val shortTermTrend = getTrend(candles.subList(half, candles.size)) // الترند القريب
-        val longTermTrend = getTrend(candles.subList(0, half))            // الترند البعيد
+        val shortTermTrend = getTrend(candles.subList(half, candles.size))
+        val longTermTrend = getTrend(candles.subList(0, half))
         
         var mtfStatus = "متباين ⚠️"
         if (shortTermTrend == longTermTrend) mtfStatus = "توافق $shortTermTrend 🔥"
@@ -136,25 +144,20 @@ object ChartOpticalAnalyzer {
         var bearPts = 0.0
         val bDown = mutableListOf<String>()
 
-        // --- الترند العام ---
         if (longTermTrend == "CALL") { bullPts += 3.0; bDown.add("ترند عام:+3.0") }
         else if (longTermTrend == "PUT") { bearPts += 3.0; bDown.add("ترند عام:-3.0") }
 
-        // --- الترند القريب (MTF) ---
         if (shortTermTrend == "CALL" && longTermTrend == "CALL") { bullPts += 2.0; bDown.add("MTF:+2.0") }
         else if (shortTermTrend == "PUT" && longTermTrend == "PUT") { bearPts += 2.0; bDown.add("MTF:-2.0") }
 
-        // --- المؤشرات ---
         if (ema9 != null && ema21 != null) {
             if (curPrice > ema9 && ema9 > ema21) { bullPts += 2.0; bDown.add("EMA:+2.0") }
             else if (curPrice < ema9 && ema9 < ema21) { bearPts += 2.0; bDown.add("EMA:-2.0") }
         }
 
         if (rsi != null) {
-            // إذا كان التقلب عالياً، نرفع حساسية التشبع
             val ob = if (volatility > 0.5) 75.0 else 70.0
             val os = if (volatility > 0.5) 25.0 else 30.0
-
             if (rsi <= os) { bullPts += 2.0; bDown.add("RSI:+2.0") }
             else if (rsi >= ob) { bearPts += 2.0; bDown.add("RSI:-2.0") }
         }
@@ -175,13 +178,12 @@ object ChartOpticalAnalyzer {
         else if (longTermTrend == "CALL") regime = "اتجاه صاعد"
         else if (longTermTrend == "PUT") regime = "اتجاه هابط"
 
-        // رفض الإشارة عند تضارب الأطر
         if (mtfStatus.contains("متباين") || abs(bullPts - bearPts) < 2.0) {
-            return SignalResult("WAIT", scorePct, candles.size, "تضارب الأطر/المؤشرات", breakdownStr, true, regime, mtfStatus)
+            return SignalResult("WAIT", scorePct, candles.size, bullCount, bearCount, "تضارب الأطر/المؤشرات", breakdownStr, true, regime, mtfStatus, support, resistance)
         }
 
         if (topScore < 7.0 || confidence < 70.0) {
-            return SignalResult("WAIT", scorePct, candles.size, "إشارة غير مؤكدة", breakdownStr, false, regime, mtfStatus)
+            return SignalResult("WAIT", scorePct, candles.size, bullCount, bearCount, "إشارة غير مؤكدة", breakdownStr, false, regime, mtfStatus, support, resistance)
         }
 
         val isCall = bullPts > bearPts
@@ -189,29 +191,21 @@ object ChartOpticalAnalyzer {
             direction = if (isCall) "CALL" else "PUT",
             score = scorePct,
             candleCount = candles.size,
+            bullCount = bullCount,
+            bearCount = bearCount,
             reason = if (isCall) "شراء مؤكد" else "بيع مؤكد",
             breakdown = breakdownStr,
             isConflict = false,
             marketRegime = regime,
-            mtfStatus = mtfStatus
+            mtfStatus = mtfStatus,
+            supportLevel = support,
+            resistanceLevel = resistance
         )
     }
 
     private fun getTrend(candles: List<OpticalCandle>): String {
         if (candles.size < 3) return "WAIT"
         return if (candles.last().close > candles.first().close) "CALL" else "PUT"
-    }
-
-    private fun calcATR(candles: List<OpticalCandle>, period: Int): Double {
-        if (candles.size < period + 1) return 0.0
-        var sum = 0.0
-        for (i in (candles.size - period) until candles.size) {
-            val highLow = candles[i].high - candles[i].low
-            val highClose = abs(candles[i].high - candles[i - 1].close)
-            val lowClose = abs(candles[i].low - candles[i - 1].close)
-            sum += max(highLow, max(highClose, lowClose))
-        }
-        return sum / period
     }
 
     private fun calcAdaptiveRSI(closes: List<Double>, volatility: Double): Double? {
