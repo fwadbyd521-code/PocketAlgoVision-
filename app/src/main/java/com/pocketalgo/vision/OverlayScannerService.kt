@@ -170,15 +170,24 @@ class OverlayScannerService : Service() {
             stopSelf()
         }
 
-        overlayView.findViewById<TextView>(R.id.btnStop).setOnClickListener {
-            stopSelf()
+        // زر مسح الشارت (زر أخضر)
+        overlayView.findViewById<TextView>(R.id.btnScanChart).setOnClickListener {
+            Toast.makeText(this, "جاري مسح الشارت...", Toast.LENGTH_SHORT).show()
+            triggerManualScan()
         }
 
-        overlayView.findViewById<TextView>(R.id.btnScanNow).setOnClickListener {
-            handler.removeCallbacks(scanRunnable) 
-            captureAndAnalyze(true) 
-            handler.postDelayed(scanRunnable, 3000) 
+        // زر مسح الشاشة (زر أزرق)
+        overlayView.findViewById<TextView>(R.id.btnScanScreen).setOnClickListener {
+            Toast.makeText(this, "جاري مسح الشاشة كاملة...", Toast.LENGTH_SHORT).show()
+            triggerManualScan()
         }
+    }
+
+    private fun triggerManualScan() {
+        handler.removeCallbacks(scanRunnable)
+        while (imageReader?.acquireLatestImage() != null) { } // تفريغ الذاكرة
+        captureAndAnalyze(true)
+        handler.postDelayed(scanRunnable, 3000)
     }
 
     private fun setupVirtualDisplay() {
@@ -221,23 +230,16 @@ class OverlayScannerService : Service() {
             overlayView.findViewById<ProgressBar>(R.id.progressScore).progress = res.score
             overlayView.findViewById<TextView>(R.id.tvBreakdown).text = res.breakdown
             
-            // عرض بيانات البكسلات
-            val pixelData = "رصد ${res.candleCount} شمعة • ${res.bullCount} صاعدة / ${res.bearCount} هابطة"
-            overlayView.findViewById<TextView>(R.id.tvPixelData).text = pixelData
-            
-            // عرض الدعم والمقاومة
-            val srData = "دعم: ${String.format("%.4f", res.supportLevel)} | مقاومة: ${String.format("%.4f", res.resistanceLevel)}"
-            overlayView.findViewById<TextView>(R.id.tvSupportResist).text = srData
+            // تحديث المربعات المطلوبة
+            overlayView.findViewById<TextView>(R.id.tvSupport).text = if(res.positionStatus.contains("دعم")) "قاع (دعم)" else "غير محدد"
+            overlayView.findViewById<TextView>(R.id.tvResistance).text = if(res.positionStatus.contains("مقاومة")) "قمة (مقاومة)" else "غير محدد"
+            overlayView.findViewById<TextView>(R.id.tvCandlePixels).text = "🟢 ${res.bullCount} | 🔴 ${res.bearCount}"
 
-            // تحديث نظام السوق و MTF
             val tvRegime = overlayView.findViewById<TextView>(R.id.tvRegime)
-            tvRegime.text = "نظام السوق: ${res.marketRegime}"
+            tvRegime.text = res.marketRegime
             if (res.marketRegime.contains("صاعد")) tvRegime.setTextColor(Color.parseColor("#10B981"))
             else if (res.marketRegime.contains("هابط")) tvRegime.setTextColor(Color.parseColor("#EF4444"))
             else tvRegime.setTextColor(Color.parseColor("#FBBF24"))
-
-            val tvMtf = overlayView.findViewById<TextView>(R.id.tvMtf)
-            tvMtf.text = "MTF: ${res.mtfStatus}"
 
             val warning = overlayView.findViewById<TextView>(R.id.tvConflictWarning)
             if (res.isConflict) {
